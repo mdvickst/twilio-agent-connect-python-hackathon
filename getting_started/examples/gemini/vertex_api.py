@@ -7,6 +7,7 @@ from google import genai
 from google.genai.types import GenerateContentConfig, Tool, FunctionDeclaration
 
 from tac import TAC, TACConfig
+from tac.adapters.prompt_builder import MemoryPromptBuilder
 from tac.channels.sms import SMSChannel, SMSChannelConfig
 from tac.channels.voice import VoiceChannel, VoiceChannelConfig
 from tac.core.logging import get_logger
@@ -113,7 +114,7 @@ async def handle_message_ready(
     memory_response: TACMemoryResponse | None,
 ) -> str:
     conv_id = context.conversation_id
-    
+
     if user_message is None or not user_message.strip():
         logger.warning("Received empty or None message, ignoring", conversation_id=conv_id)
         return ""
@@ -122,6 +123,18 @@ async def handle_message_ready(
         # Initialize conversation history for new conversations
         if conv_id not in conversation_history:
             conversation_history[conv_id] = []
+
+        # Use TAC's MemoryPromptBuilder to format memory and profile data
+        # This provides context about the user from previous conversations
+        memory_context = MemoryPromptBuilder.build(
+            memory_response=memory_response,
+            context=context,
+        )
+
+        # Build system instructions with memory context
+        system_instructions = SYSTEM_INSTRUCTIONS
+        if memory_context:
+            system_instructions = f"{SYSTEM_INSTRUCTIONS}\n\n{memory_context}"
 
         # Add user message to conversation history
         conversation_history[conv_id].append({"role": "user", "content": user_message})
@@ -141,7 +154,7 @@ async def handle_message_ready(
             model="gemini-2.5-flash",
             contents=gemini_messages,
             config=GenerateContentConfig(
-                system_instruction=SYSTEM_INSTRUCTIONS,
+                system_instruction=system_instructions,
                 temperature=0.7,
                 tools=[check_flight_status_tool],
             ),
@@ -181,7 +194,7 @@ async def handle_message_ready(
                         tool_response_message
                     ],
                     config=GenerateContentConfig(
-                        system_instruction=SYSTEM_INSTRUCTIONS,
+                        system_instruction=system_instructions,
                         temperature=0.7,
                         tools=[check_flight_status_tool],
                     ),
