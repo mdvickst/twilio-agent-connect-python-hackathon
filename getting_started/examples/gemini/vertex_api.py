@@ -1,4 +1,5 @@
 import os
+from collections.abc import AsyncGenerator
 from typing import Any
 
 
@@ -59,12 +60,13 @@ async def handle_message_ready(
     user_message: str,
     context: ConversationSession,
     memory_response: TACMemoryResponse | None,
-) -> str:
+) -> None:
+    """Return None and manually call send_response() with an async generator for streaming."""
     conv_id = context.conversation_id
-    
+
     if user_message is None or not user_message.strip():
         logger.warning("Received empty or None message, ignoring", conversation_id=conv_id)
-        return ""
+        return
 
     try:
         # Initialize conversation history for new conversations
@@ -84,21 +86,34 @@ async def handle_message_ready(
             role = "user" if msg["role"] == "user" else "model"
             gemini_messages.append({"role": role, "parts": [{"text": content}]})
 
-    
-        response = client.models.generate_content(
-            model="gemini-2.5-flash",
-            contents=gemini_messages,
-            config=GenerateContentConfig(
-                system_instruction=SYSTEM_INSTRUCTIONS,
-                temperature=0.7,
-            ),
-        )
-        
-        return response.text
-    
+        async def stream_tokens() -> AsyncGenerator[str, None]:
+            response_tokens = []
+
+            # Stream from Gemini
+            response = await client.aio.models.generate_content(
+                model="gemini-2.5-flash",
+                contents=gemini_messages,
+                config=GenerateContentConfig(
+                    system_instruction=SYSTEM_INSTRUCTIONS,
+                    temperature=0.7,
+                ),
+                stream=True,
+            )
+
+            async for chunk in response:
+                if chunk.text:
+                    token = chunk.text
+                    response_tokens.append(token)
+                    yield token
+
+            full_response = "".join(response_tokens)
+            conversation_history[conv_id].append({"role": "assistant", "content": full_response})
+
+        await voice_channel.send_response(conv_id, stream_tokens())
+
     except Exception as e:
         logger.error("Error processing message", conversation_id=conv_id, error=str(e))
-        return "Sorry, I encountered an error processing your message."
+        await voice_channel.send_response(conv_id, "Sorry, I encountered an error processing your message.")
 
 
 
