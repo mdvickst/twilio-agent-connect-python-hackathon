@@ -34,6 +34,58 @@ sms_channel = SMSChannel(tac, config=SMSChannelConfig(auto_retrieve_memory=True)
 # This maintains context across multiple turns in a conversation
 conversation_history: dict[str, list[dict[str, str]]] = {}
 
+# Mock flight data for demonstration
+FLIGHT_DATA = {
+    "OA101": {"status": "On Time", "departure": "10:30 AM", "arrival": "2:45 PM", "gate": "B12"},
+    "OA202": {"status": "Delayed", "departure": "1:15 PM", "arrival": "5:30 PM", "gate": "A7"},
+    "OA303": {"status": "Boarding", "departure": "3:00 PM", "arrival": "7:20 PM", "gate": "C5"},
+    "OA404": {"status": "Cancelled", "departure": "N/A", "arrival": "N/A", "gate": "N/A"},
+}
+
+
+def check_flight_status(flight_number: str) -> dict[str, Any]:
+    """
+    Check the status of a flight by flight number.
+
+    Args:
+        flight_number: The flight number to check (e.g., 'OA101')
+
+    Returns:
+        Dictionary with flight status information
+    """
+    flight_number = flight_number.upper()
+    if flight_number in FLIGHT_DATA:
+        return {
+            "flight_number": flight_number,
+            **FLIGHT_DATA[flight_number]
+        }
+    return {
+        "flight_number": flight_number,
+        "status": "Not Found",
+        "message": "Flight not found in our system"
+    }
+
+
+# Define the tool for Gemini
+check_flight_status_tool = Tool(
+    function_declarations=[
+        FunctionDeclaration(
+            name="check_flight_status",
+            description="Check the current status of a flight by flight number. Returns departure time, arrival time, gate, and current status.",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "flight_number": {
+                        "type": "string",
+                        "description": "The flight number to check (e.g., 'OA101')"
+                    }
+                },
+                "required": ["flight_number"]
+            }
+        )
+    ]
+)
+
 SYSTEM_INSTRUCTIONS = """Background and Goal: You are an AI Phone Agent for "Owl Air"
 Your primary goal is to assist customers by answering their questions and providing relevant information based on their needs.
 
@@ -84,18 +136,73 @@ async def handle_message_ready(
             role = "user" if msg["role"] == "user" else "model"
             gemini_messages.append({"role": role, "parts": [{"text": content}]})
 
-    
+
         response = client.models.generate_content(
             model="gemini-2.5-flash",
             contents=gemini_messages,
             config=GenerateContentConfig(
                 system_instruction=SYSTEM_INSTRUCTIONS,
                 temperature=0.7,
+                tools=[check_flight_status_tool],
             ),
         )
-        
+
+        # Handle tool calls
+        if response.candidates[0].content.parts[0].function_call:
+            function_call = response.candidates[0].content.parts[0].function_call
+
+            # Execute the tool
+            if function_call.name == "check_flight_status":
+                flight_number = function_call.args.get("flight_number")
+                tool_result = check_flight_status(flight_number)
+
+                # Add the function call and result to conversation history
+                conversation_history[conv_id].append({
+                    "role": "model",
+                    "content": f"[Function Call: {function_call.name}]"
+                })
+
+                # Create tool response message
+                tool_response_message = {
+                    "role": "user",
+                    "parts": [{
+                        "function_response": {
+                            "name": function_call.name,
+                            "response": tool_result
+                        }
+                    }]
+                }
+
+                # Get final response with tool result
+                final_response = client.models.generate_content(
+                    model="gemini-2.5-flash",
+                    contents=gemini_messages + [
+                        {"role": "model", "parts": [{"function_call": function_call}]},
+                        tool_response_message
+                    ],
+                    config=GenerateContentConfig(
+                        system_instruction=SYSTEM_INSTRUCTIONS,
+                        temperature=0.7,
+                        tools=[check_flight_status_tool],
+                    ),
+                )
+
+                # Add the final response to history
+                conversation_history[conv_id].append({
+                    "role": "model",
+                    "content": final_response.text
+                })
+
+                return final_response.text
+
+        # No tool call - return regular response
+        conversation_history[conv_id].append({
+            "role": "model",
+            "content": response.text
+        })
+
         return response.text
-    
+
     except Exception as e:
         logger.error("Error processing message", conversation_id=conv_id, error=str(e))
         return "Sorry, I encountered an error processing your message."
