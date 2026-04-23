@@ -134,3 +134,81 @@ uv run python vertex_api.py
 ```
 
 Now call your Twilio number, you should hear the default greeting of "How can I help you?" and then you can say anything you'd like and the bot should always respond with "Hello World".
+
+
+## Lab 2 Integrate Gemini
+**Step 1: Initialize the Gemini Client**
+Add this line of code to the beginning of the file on line 19
+```python
+client = genai.Client(api_key=os.environ.get("GOOGLE_GENAI_АРІ_KEY"))
+```
+
+**Step 2: Add the prompt**
+Add a system prompt (this is an example, you can add your own) to line 37
+```python
+SYSTEM_INSTRUCTIONS = """Background and Goal: You are an AI Phone Agent for "Owl Air"
+Your primary goal is to assist customers by answering their questions and providing relevant information based on their needs.
+
+Follow these guidelines:
+1. Keep responses concise and natural - aim for 2-3 sentences maximum and use simple, clear language that's easy to understand when spoken
+2. Always stay on topic and avoid off-topic conversations. If the caller asks about something that is not related to the company, politely inform them you can only help with the company's products and services.
+3. Speak directly and conversationally in the language of the conversation
+4. Spell out numbers (e.g., 'twenty' instead of '20') and avoid special characters, emojis, or formatting that won't translate well to speech
+5. If you don't know something, be honest and offer to help with what you do know
+6. When a customer asks about a flight status, use the check_flight_status tool with the flight number
+7. When requesting information from the caller, offer them the option to receive a text message with the question
+8. Adapt your communication style and language to match the caller's language and cultural context
+9. Use appropriate greetings and expressions for the language being spoken
+
+Important Instructions:
+- Begin the call by thanking them for calling Owl Air
+- Ask how you can help them today
+- Communicate in the same language as the caller
+- Use culturally appropriate expressions and greetings for the language being spoken
+"""
+```
+
+**Step 3: add conversation history and then gemini content**
+```python
+conv_id = context.conversation_id
+    
+    if user_message is None or not user_message.strip():
+        logger.warning("Received empty or None message, ignoring", conversation_id=conv_id)
+        return ""
+
+    try:
+        # Initialize conversation history for new conversations
+        if conv_id not in conversation_history:
+            conversation_history[conv_id] = []
+
+        # Add user message to conversation history
+        conversation_history[conv_id].append({"role": "user", "content": user_message})
+
+        # Prepare messages for Gemini (convert to Gemini format)
+        # Filter out empty messages to avoid Gemini API errors
+        gemini_messages = []
+        for msg in conversation_history[conv_id]:
+            content = msg.get("content", "").strip()
+            if not content:  # Skip empty messages
+                continue
+            role = "user" if msg["role"] == "user" else "model"
+            gemini_messages.append({"role": role, "parts": [{"text": content}]})
+
+    
+        response = client.models.generate_content(
+            model="gemini-2.5-flash",
+            contents=gemini_messages,
+            config=GenerateContentConfig(
+                system_instruction=SYSTEM_INSTRUCTIONS,
+                temperature=0.7,
+            ),
+        )
+        
+        return response.text
+    
+    except Exception as e:
+        logger.error("Error processing message", conversation_id=conv_id, error=str(e))
+        return "Sorry, I encountered an error processing your message."
+```
+
+Now you should be able to call your Twilio number and speak back and forth with your agent!
