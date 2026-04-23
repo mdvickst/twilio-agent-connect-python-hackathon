@@ -144,8 +144,14 @@ async def handle_message_ready(
                 system_instruction=SYSTEM_INSTRUCTIONS,
                 temperature=0.7,
                 tools=[check_flight_status_tool],
+                thought_signatures=True,
             ),
         )
+
+        # Log thinking process if available
+        for part in response.candidates[0].content.parts:
+            if hasattr(part, 'thought') and part.thought:
+                logger.info("Model thinking", conversation_id=conv_id, thought=part.thought)
 
         # Handle tool calls
         if response.candidates[0].content.parts[0].function_call:
@@ -184,8 +190,14 @@ async def handle_message_ready(
                         system_instruction=SYSTEM_INSTRUCTIONS,
                         temperature=0.7,
                         tools=[check_flight_status_tool],
+                        thought_signatures=True,
                     ),
                 )
+
+                # Log thinking process from final response if available
+                for part in final_response.candidates[0].content.parts:
+                    if hasattr(part, 'thought') and part.thought:
+                        logger.info("Model thinking (final response)", conversation_id=conv_id, thought=part.thought)
 
                 # Add the final response to history
                 conversation_history[conv_id].append({

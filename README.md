@@ -213,9 +213,9 @@ conv_id = context.conversation_id
 
 Now you should be able to call your Twilio number and speak back and forth with your agent!
 
-## Lab 3 Gemini Tool Calls
+## Lab 3 Gemini Tool Calls with Thought Signatures
 
-In this lab, you'll add tool calling capabilities to your agent so it can check flight status information.
+In this lab, you'll add tool calling capabilities to your agent so it can check flight status information. You'll also enable **thought signatures** to see the model's reasoning process.
 
 **Step 1: Add mock flight data and tool function**
 
@@ -275,9 +275,9 @@ check_flight_status_tool = Tool(
 )
 ```
 
-**Step 2: Add the tool to the Gemini configuration**
+**Step 2: Add the tool and thought signatures to the Gemini configuration**
 
-Update the `response = client.models.generate_content(...)` call in `handle_message_ready` to include the tool. Find this code:
+Update the `response = client.models.generate_content(...)` call in `handle_message_ready` to include the tool and enable thought signatures. Find this code:
 
 ```python
 response = client.models.generate_content(
@@ -290,7 +290,7 @@ response = client.models.generate_content(
 )
 ```
 
-And add `tools=[check_flight_status_tool],` to the config:
+And add `tools=[check_flight_status_tool],` and `thought_signatures=True,` to the config:
 
 ```python
 response = client.models.generate_content(
@@ -300,13 +300,29 @@ response = client.models.generate_content(
         system_instruction=SYSTEM_INSTRUCTIONS,
         temperature=0.7,
         tools=[check_flight_status_tool],
+        thought_signatures=True,
     ),
 )
 ```
 
-**Step 3: Add tool call handling**
+**What are thought signatures?** Thought signatures allow you to see Gemini's reasoning process before it generates a response. This is especially useful when debugging tool calling behavior or understanding how the model makes decisions.
 
-Replace the `return response.text` section (after the `response = client.models.generate_content(...)` call) with this code that handles tool calls:
+**Step 3: Add logging for thought signatures**
+
+Add this code after the `response = client.models.generate_content(...)` call to log the model's thinking process:
+
+```python
+# Log thinking process if available
+for part in response.candidates[0].content.parts:
+    if hasattr(part, 'thought') and part.thought:
+        logger.info("Model thinking", conversation_id=conv_id, thought=part.thought)
+```
+
+This will log the model's internal reasoning to the console, helping you understand how it decides when to call tools.
+
+**Step 4: Add tool call handling**
+
+Replace the `return response.text` section with this code that handles tool calls:
 
 ```python
 # Handle tool calls
@@ -346,8 +362,14 @@ if response.candidates[0].content.parts[0].function_call:
                 system_instruction=SYSTEM_INSTRUCTIONS,
                 temperature=0.7,
                 tools=[check_flight_status_tool],
+                thought_signatures=True,
             ),
         )
+
+        # Log thinking process from final response if available
+        for part in final_response.candidates[0].content.parts:
+            if hasattr(part, 'thought') and part.thought:
+                logger.info("Model thinking (final response)", conversation_id=conv_id, thought=part.thought)
 
         # Add the final response to history
         conversation_history[conv_id].append({
@@ -366,7 +388,7 @@ conversation_history[conv_id].append({
 return response.text
 ```
 
-**Step 4: Test the tool calling**
+**Step 5: Test the tool calling with thought signatures**
 
 Run the server:
 ```bash
@@ -378,4 +400,15 @@ Call your Twilio number and try asking about flight status:
 - "Can you check flight OA202 for me?"
 - "Is flight OA303 on time?"
 
-The agent will now use the `check_flight_status` tool to look up flight information and provide you with the status, departure time, arrival time, and gate!
+The agent will now:
+1. **Think** about your request (visible in the console logs with `thought_signatures=True`)
+2. **Decide** to use the `check_flight_status` tool
+3. **Execute** the tool to look up flight information
+4. **Respond** with the status, departure time, arrival time, and gate
+
+**Viewing thought signatures**: Check your console output to see log messages like:
+```
+Model thinking | conversation_id=... | thought="The user is asking about a specific flight..."
+```
+
+These logs show you exactly how Gemini is reasoning about when to call tools and how to respond to the user. This is incredibly useful for debugging and understanding your agent's behavior!
