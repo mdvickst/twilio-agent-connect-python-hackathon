@@ -75,7 +75,7 @@ from typing import Any
 
 from dotenv import load_dotenv
 from google import genai
-from google.genai.types import GenerateContentConfig, Tool, FunctionDeclaration
+from google.genai.types import GenerateContentConfig, ThinkingConfig, Tool, FunctionDeclaration
 
 from tac import TAC, TACConfig
 from tac.channels.sms import SMSChannel, SMSChannelConfig
@@ -213,9 +213,9 @@ conv_id = context.conversation_id
 
 Now you should be able to call your Twilio number and speak back and forth with your agent!
 
-## Lab 3 Gemini Tool Calls with Thought Signatures
+## Lab 3 Gemini Tool Calls with Thinking
 
-In this lab, you'll add tool calling capabilities to your agent so it can check flight status information. You'll also enable **thought signatures** to see the model's reasoning process.
+In this lab, you'll add tool calling capabilities to your agent so it can check flight status information. You'll also enable **ThinkingConfig** to see the model's reasoning process.
 
 **Step 1: Add mock flight data and tool function**
 
@@ -275,9 +275,9 @@ check_flight_status_tool = Tool(
 )
 ```
 
-**Step 2: Add the tool and thought signatures to the Gemini configuration**
+**Step 2: Add the tool and thinking to the Gemini configuration**
 
-Update the `response = client.models.generate_content(...)` call in `handle_message_ready` to include the tool and enable thought signatures. Find this code:
+Update the `response = client.models.generate_content(...)` call in `handle_message_ready` to include the tool and enable thinking. Find this code:
 
 ```python
 response = client.models.generate_content(
@@ -290,7 +290,7 @@ response = client.models.generate_content(
 )
 ```
 
-And add `tools=[check_flight_status_tool],` and `thought_signatures=True,` to the config:
+And add `tools=[check_flight_status_tool],` and `thinking_config=ThinkingConfig(include_thoughts=True),` to the config:
 
 ```python
 response = client.models.generate_content(
@@ -300,14 +300,14 @@ response = client.models.generate_content(
         system_instruction=SYSTEM_INSTRUCTIONS,
         temperature=0.7,
         tools=[check_flight_status_tool],
-        thought_signatures=True,
+        thinking_config=ThinkingConfig(include_thoughts=True),
     ),
 )
 ```
 
-**What are thought signatures?** Thought signatures allow you to see Gemini's reasoning process before it generates a response. This is especially useful when debugging tool calling behavior or understanding how the model makes decisions.
+**What is ThinkingConfig?** `ThinkingConfig(include_thoughts=True)` allows you to see Gemini's reasoning process before it generates a response. This is especially useful when debugging tool calling behavior or understanding how the model makes decisions.
 
-**Step 3: Add logging for thought signatures**
+**Step 3: Add logging for thinking**
 
 Add this code after the `response = client.models.generate_content(...)` call to log the model's thinking process:
 
@@ -325,9 +325,12 @@ This will log the model's internal reasoning to the console, helping you underst
 Replace the `return response.text` section with this code that handles tool calls:
 
 ```python
-# Handle tool calls
-if response.candidates[0].content.parts[0].function_call:
-    function_call = response.candidates[0].content.parts[0].function_call
+# Handle tool calls (search all parts since thoughts may precede function_call)
+function_call = next(
+    (p.function_call for p in response.candidates[0].content.parts if p.function_call),
+    None,
+)
+if function_call:
 
     # Execute the tool
     if function_call.name == "check_flight_status":
@@ -362,7 +365,7 @@ if response.candidates[0].content.parts[0].function_call:
                 system_instruction=SYSTEM_INSTRUCTIONS,
                 temperature=0.7,
                 tools=[check_flight_status_tool],
-                thought_signatures=True,
+                thinking_config=ThinkingConfig(include_thoughts=True),
             ),
         )
 
@@ -380,15 +383,12 @@ if response.candidates[0].content.parts[0].function_call:
         return final_response.text
 
 # No tool call - return regular response
-conversation_history[conv_id].append({
-    "role": "model",
-    "content": response.text
-})
-
-return response.text
+reply = response.text or ""
+conversation_history[conv_id].append({"role": "model", "content": reply})
+return reply
 ```
 
-**Step 5: Test the tool calling with thought signatures**
+**Step 5: Test the tool calling with thinking**
 
 Run the server:
 ```bash
@@ -401,14 +401,153 @@ Call your Twilio number and try asking about flight status:
 - "Is flight OA303 on time?"
 
 The agent will now:
-1. **Think** about your request (visible in the console logs with `thought_signatures=True`)
+1. **Think** about your request (visible in the console logs via `ThinkingConfig`)
 2. **Decide** to use the `check_flight_status` tool
 3. **Execute** the tool to look up flight information
 4. **Respond** with the status, departure time, arrival time, and gate
 
-**Viewing thought signatures**: Check your console output to see log messages like:
+**Viewing thinking**: Check your console output to see log messages like:
 ```
 Model thinking | conversation_id=... | thought="The user is asking about a specific flight..."
 ```
 
 These logs show you exactly how Gemini is reasoning about when to call tools and how to respond to the user. This is incredibly useful for debugging and understanding your agent's behavior!
+<<<<<<< Updated upstream
+=======
+
+## Lab 4 Add Memory
+
+In this lab, you'll add memory capabilities so your agent can remember information about users from previous conversations.
+
+**Step 1: Import MemoryPromptBuilder**
+
+Add the `MemoryPromptBuilder` import to your imports section (around line 6). Update this line:
+
+```python
+from tac import TAC, TACConfig
+```
+
+To include the MemoryPromptBuilder:
+
+```python
+from tac import TAC, TACConfig
+from tac.adapters.prompt_builder import MemoryPromptBuilder
+```
+
+**Step 2: Build memory context in the message handler**
+
+In the `handle_message_ready` function, add memory context building right after initializing conversation history. Find this code:
+
+```python
+# Initialize conversation history for new conversations
+if conv_id not in conversation_history:
+    conversation_history[conv_id] = []
+
+# Add user message to conversation history
+conversation_history[conv_id].append({"role": "user", "content": user_message})
+```
+
+And add the memory context building before adding the user message:
+
+```python
+# Initialize conversation history for new conversations
+if conv_id not in conversation_history:
+    conversation_history[conv_id] = []
+
+# Use TAC's MemoryPromptBuilder to format memory and profile data
+# This provides context about the user from previous conversations
+memory_context = MemoryPromptBuilder.build(
+    memory_response=memory_response,
+    context=context,
+)
+
+# Build system instructions with memory context
+system_instructions = SYSTEM_INSTRUCTIONS
+if memory_context:
+    system_instructions = f"{SYSTEM_INSTRUCTIONS}\n\n{memory_context}"
+
+# Add user message to conversation history
+conversation_history[conv_id].append({"role": "user", "content": user_message})
+```
+
+**Step 3: Use the dynamic system instructions**
+
+Update both Gemini API calls to use `system_instructions` instead of `SYSTEM_INSTRUCTIONS`.
+
+Find the first call:
+```python
+response = client.models.generate_content(
+    model="gemini-2.5-flash",
+    contents=gemini_messages,
+    config=GenerateContentConfig(
+        system_instruction=SYSTEM_INSTRUCTIONS,
+        temperature=0.7,
+        tools=[check_flight_status_tool],
+        thinking_config=ThinkingConfig(include_thoughts=True),
+    ),
+)
+```
+
+Change to:
+```python
+response = client.models.generate_content(
+    model="gemini-2.5-flash",
+    contents=gemini_messages,
+    config=GenerateContentConfig(
+        system_instruction=system_instructions,
+        temperature=0.7,
+        tools=[check_flight_status_tool],
+        thinking_config=ThinkingConfig(include_thoughts=True),
+    ),
+)
+```
+
+And find the second call in the tool handling section:
+```python
+final_response = client.models.generate_content(
+    model="gemini-2.5-flash",
+    contents=gemini_messages + [
+        {"role": "model", "parts": [{"function_call": function_call}]},
+        tool_response_message
+    ],
+    config=GenerateContentConfig(
+        system_instruction=SYSTEM_INSTRUCTIONS,
+        temperature=0.7,
+        tools=[check_flight_status_tool],
+        thinking_config=ThinkingConfig(include_thoughts=True),
+    ),
+)
+```
+
+Change to:
+```python
+final_response = client.models.generate_content(
+    model="gemini-2.5-flash",
+    contents=gemini_messages + [
+        {"role": "model", "parts": [{"function_call": function_call}]},
+        tool_response_message
+    ],
+    config=GenerateContentConfig(
+        system_instruction=system_instructions,
+        temperature=0.7,
+        tools=[check_flight_status_tool],
+        thinking_config=ThinkingConfig(include_thoughts=True),
+    ),
+)
+```
+
+**Step 4: Test memory functionality**
+
+Run the server:
+```bash
+uv run python vertex_api.py
+```
+
+Test the memory by having multiple conversations:
+
+1. First call: "Hi, my name is Sarah and I prefer flying in the morning"
+2. Hang up and call again
+3. Second call: "Hi, what's my name?" or "Do you remember my flight preferences?"
+
+The agent should now remember information from your previous conversations! The memory is stored in Twilio's Memory Store and automatically retrieved by TAC when a known user calls.
+>>>>>>> Stashed changes

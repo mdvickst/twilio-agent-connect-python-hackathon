@@ -4,7 +4,7 @@ from typing import Any
 
 from dotenv import load_dotenv
 from google import genai
-from google.genai.types import GenerateContentConfig, Tool, FunctionDeclaration
+from google.genai.types import GenerateContentConfig, ThinkingConfig, Tool, FunctionDeclaration
 
 from tac import TAC, TACConfig
 from tac.channels.sms import SMSChannel, SMSChannelConfig
@@ -144,7 +144,7 @@ async def handle_message_ready(
                 system_instruction=SYSTEM_INSTRUCTIONS,
                 temperature=0.7,
                 tools=[check_flight_status_tool],
-                thought_signatures=True,
+                thinking_config=ThinkingConfig(include_thoughts=True),
             ),
         )
 
@@ -153,9 +153,12 @@ async def handle_message_ready(
             if hasattr(part, 'thought') and part.thought:
                 logger.info("Model thinking", conversation_id=conv_id, thought=part.thought)
 
-        # Handle tool calls
-        if response.candidates[0].content.parts[0].function_call:
-            function_call = response.candidates[0].content.parts[0].function_call
+        # Handle tool calls (search all parts since thoughts may precede function_call)
+        function_call = next(
+            (p.function_call for p in response.candidates[0].content.parts if p.function_call),
+            None,
+        )
+        if function_call:
 
             # Execute the tool
             if function_call.name == "check_flight_status":
@@ -190,7 +193,7 @@ async def handle_message_ready(
                         system_instruction=SYSTEM_INSTRUCTIONS,
                         temperature=0.7,
                         tools=[check_flight_status_tool],
-                        thought_signatures=True,
+                        thinking_config=ThinkingConfig(include_thoughts=True),
                     ),
                 )
 
@@ -208,12 +211,9 @@ async def handle_message_ready(
                 return final_response.text
 
         # No tool call - return regular response
-        conversation_history[conv_id].append({
-            "role": "model",
-            "content": response.text
-        })
-
-        return response.text
+        reply = response.text or ""
+        conversation_history[conv_id].append({"role": "model", "content": reply})
+        return reply
 
     except Exception as e:
         logger.error("Error processing message", conversation_id=conv_id, error=str(e))
