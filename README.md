@@ -65,7 +65,7 @@ TWILIO_CONVERSATION_CONFIGURATION_ID=conv_configuration_xxxxxxxxxxxxxxxxxxxxxxxx
 TWILIO_VOICE_PUBLIC_DOMAIN=your-domain.ngrok.app
 ```
 
-Then remove `TWILIO_CONVERSATIONS_SERVICE_SID` and `OPENAI_API_KEY` and add `GOOGLE_GENAI_АРІ_KEY`. Add your Gemini API Key.
+Then remove `TWILIO_CONVERSATIONS_SERVICE_SID` and `OPENAI_API_KEY` and add `GOOGLE_GENAI_API_KEY`. Add your Gemini API Key.
 
 **Step 5: Add the scaffolding for TAC**
 ```python
@@ -136,15 +136,28 @@ uv run python vertex_api.py
 Now call your Twilio number, you should hear the default greeting of "How can I help you?" and then you can say anything you'd like and the bot should always respond with "Hello World".
 
 
-## Lab 2 Integrate Gemini
-**Step 1: Initialize the Gemini Client**
-Add this line of code to the beginning of the file on line 19
+## Lab 2 Integrate Gemini with Streaming
+
+**Step 1: Add AsyncGenerator import**
+Update the imports at the top of the file to include `AsyncGenerator`:
 ```python
-client = genai.Client(api_key=os.environ.get("GOOGLE_GENAI_АРІ_KEY"))
+import os
+from collections.abc import AsyncGenerator
+from typing import Any
+
+from dotenv import load_dotenv
+from google import genai
+from google.genai.types import GenerateContentConfig, Tool, FunctionDeclaration
 ```
 
-**Step 2: Add the prompt**
-Add a system prompt (this is an example, you can add your own) to line 37
+**Step 2: Initialize the Gemini Client**
+Add this line of code to the beginning of the file on line 20
+```python
+client = genai.Client(api_key=os.environ.get("GOOGLE_GENAI_API_KEY"))
+```
+
+**Step 3: Add the prompt**
+Add a system prompt (this is an example, you can add your own) to line 38
 ```python
 SYSTEM_INSTRUCTIONS = """Background and Goal: You are an AI Phone Agent for "Owl Air"
 Your primary goal is to assist customers by answering their questions and providing relevant information based on their needs.
@@ -168,13 +181,20 @@ Important Instructions:
 """
 ```
 
-**Step 3: add conversation history and then gemini content**
+**Step 4: Add streaming conversation handler**
+Replace the `handle_message_ready` function with this streaming implementation. Note the return type is `-> None` instead of `-> str`:
 ```python
-conv_id = context.conversation_id
-    
+async def handle_message_ready(
+    user_message: str,
+    context: ConversationSession,
+    memory_response: TACMemoryResponse | None,
+) -> None:
+    """Return None and manually call send_response() with an async generator for streaming."""
+    conv_id = context.conversation_id
+
     if user_message is None or not user_message.strip():
         logger.warning("Received empty or None message, ignoring", conversation_id=conv_id)
-        return ""
+        return
 
     try:
         # Initialize conversation history for new conversations
@@ -194,45 +214,47 @@ conv_id = context.conversation_id
             role = "user" if msg["role"] == "user" else "model"
             gemini_messages.append({"role": role, "parts": [{"text": content}]})
 
-    
-        response = client.models.generate_content(
-            model="gemini-2.5-flash",
-            contents=gemini_messages,
-            config=GenerateContentConfig(
-                system_instruction=SYSTEM_INSTRUCTIONS,
-                temperature=0.7,
-            ),
-        )
-        
-        return response.text
-    
+        async def stream_tokens() -> AsyncGenerator[str, None]:
+            response_tokens = []
+
+            # Stream from Gemini
+            async for chunk in await client.aio.models.generate_content_stream(
+                model="gemini-2.5-flash",
+                contents=gemini_messages,
+                config=GenerateContentConfig(
+                    system_instruction=SYSTEM_INSTRUCTIONS,
+                    temperature=0.7,
+                ),
+            ):
+                if chunk.text:
+                    token = chunk.text
+                    response_tokens.append(token)
+                    yield token
+
+            full_response = "".join(response_tokens)
+            conversation_history[conv_id].append({"role": "assistant", "content": full_response})
+
+        await voice_channel.send_response(conv_id, stream_tokens())
+
     except Exception as e:
         logger.error("Error processing message", conversation_id=conv_id, error=str(e))
-        return "Sorry, I encountered an error processing your message."
+        await voice_channel.send_response(conv_id, "Sorry, I encountered an error processing your message.")
 ```
 
-Now you should be able to call your Twilio number and speak back and forth with your agent!
+**Why Streaming?**
+Streaming reduces latency by ~40-50%:
+- **With streaming**: Caller hears first words in ~0.5-0.7s
+- **Without streaming**: Caller waits ~1.0-1.5s for the full response
 
-## Lab 3 Streaming with Tool Calls and Thinking
+Now you should be able to call your Twilio number and speak back and forth with your agent with improved response times!
 
-In this lab, you'll add streaming responses along with tool calling capabilities so your agent can check flight status information with low latency. You'll also enable **ThinkingConfig** to see the model's reasoning process.
+## Lab 3 Streaming Tool Calls with Thinking
 
-**Step 1: Add AsyncGenerator and ThinkingConfig imports**
+In this lab, you'll add tool calling capabilities to your streaming agent so it can check flight status information while maintaining the low-latency streaming benefits. You'll also enable **ThinkingConfig** to see the model's reasoning process.
 
-Update your imports at the top of the file to include `AsyncGenerator` and `ThinkingConfig`:
-```python
-import os
-from collections.abc import AsyncGenerator
-from typing import Any
+**Step 1: Add mock flight data and tool function**
 
-from dotenv import load_dotenv
-from google import genai
-from google.genai.types import GenerateContentConfig, ThinkingConfig, Tool, FunctionDeclaration
-```
-
-**Step 2: Add mock flight data and tool function**
-
-Add this code after the `conversation_history` declaration (around line 37, before `SYSTEM_INSTRUCTIONS`):
+Add this code after the `conversation_history` declaration (around line 36, before `SYSTEM_INSTRUCTIONS`):
 
 ```python
 # Mock flight data for demonstration
@@ -288,155 +310,137 @@ check_flight_status_tool = Tool(
 )
 ```
 
-**Step 3: Update the handler to use streaming with tool calls**
+**Step 2: Add ThinkingConfig import**
 
-Now we need to convert the `handle_message_ready` function to stream responses while supporting tool calls. Replace the entire function body (keeping the function signature) with this streaming implementation:
+Update your imports at the top to include `ThinkingConfig`:
+```python
+from google.genai.types import GenerateContentConfig, ThinkingConfig, Tool, FunctionDeclaration
+```
 
-Find your current `handle_message_ready` function and change its return type from `-> str` to `-> None`, then replace its entire body with:
+**Step 3: Replace the stream_tokens function with tool-aware streaming**
+
+Now we need to update the `stream_tokens()` function inside `handle_message_ready` to handle tool calls while still streaming. Replace the entire `stream_tokens()` function with this updated version:
 
 ```python
-conv_id = context.conversation_id
+async def stream_tokens() -> AsyncGenerator[str, None]:
+    """Stream tokens from Gemini API with tool call support."""
+    response_tokens = []
 
-if user_message is None or not user_message.strip():
-    logger.warning("Received empty or None message, ignoring", conversation_id=conv_id)
-    return
+    # Stream from Gemini
+    stream = await client.aio.models.generate_content_stream(
+        model="gemini-2.5-flash",
+        contents=gemini_messages,
+        config=GenerateContentConfig(
+            system_instruction=SYSTEM_INSTRUCTIONS,
+            temperature=0.7,
+            tools=[check_flight_status_tool],
+            thinking_config=ThinkingConfig(include_thoughts=True),
+        ),
+    )
 
-try:
-    # Initialize conversation history for new conversations
-    if conv_id not in conversation_history:
-        conversation_history[conv_id] = []
+    function_call = None
+    async for chunk in stream:
+        # Log thinking process if available
+        if chunk.candidates and chunk.candidates[0].content.parts:
+            for part in chunk.candidates[0].content.parts:
+                if hasattr(part, 'thought') and part.thought:
+                    logger.info("Model thinking", conversation_id=conv_id, thought=part.thought)
 
-    # Add user message to conversation history
-    conversation_history[conv_id].append({"role": "user", "content": user_message})
+                # Check for function calls
+                if hasattr(part, 'function_call') and part.function_call:
+                    function_call = part.function_call
 
-    # Prepare messages for Gemini (convert to Gemini format)
-    # Filter out empty messages to avoid Gemini API errors
-    gemini_messages = []
-    for msg in conversation_history[conv_id]:
-        content = msg.get("content", "").strip()
-        if not content:  # Skip empty messages
-            continue
-        role = "user" if msg["role"] == "user" else "model"
-        gemini_messages.append({"role": role, "parts": [{"text": content}]})
+                # Yield text content (skip thought/thinking parts)
+                if hasattr(part, 'text') and part.text and not getattr(part, 'thought', False):
+                    token = part.text
+                    response_tokens.append(token)
+                    yield token
 
-    async def stream_tokens() -> AsyncGenerator[str, None]:
-        """Stream tokens from Gemini API with tool call support."""
-        response_tokens = []
+    # Handle tool calls after streaming completes
+    if function_call:
+        # Execute the tool
+        if function_call.name == "check_flight_status":
+            flight_number = function_call.args.get("flight_number")
+            tool_result = check_flight_status(flight_number)
 
-        # Stream from Gemini with tools and thinking enabled
-        stream = client.models.generate_content_stream(
-            model="gemini-2.5-flash",
-            contents=gemini_messages,
-            config=GenerateContentConfig(
-                system_instruction=SYSTEM_INSTRUCTIONS,
-                temperature=0.7,
-                tools=[check_flight_status_tool],
-                thinking_config=ThinkingConfig(include_thoughts=True),
-            ),
-        )
+            # Add the function call to conversation history
+            conversation_history[conv_id].append({
+                "role": "model",
+                "content": f"[Function Call: {function_call.name}]"
+            })
 
-        function_call = None
-        async for chunk in stream:
-            # Log thinking process if available
-            if chunk.candidates and chunk.candidates[0].content.parts:
-                for part in chunk.candidates[0].content.parts:
-                    if hasattr(part, 'thought') and part.thought:
-                        logger.info("Model thinking", conversation_id=conv_id, thought=part.thought)
+            # Create tool response message
+            tool_response_message = {
+                "role": "user",
+                "parts": [{
+                    "function_response": {
+                        "name": function_call.name,
+                        "response": tool_result
+                    }
+                }]
+            }
 
-                    # Check for function calls
-                    if hasattr(part, 'function_call') and part.function_call:
-                        function_call = part.function_call
+            # Stream final response with tool result
+            final_stream = await client.aio.models.generate_content_stream(
+                model="gemini-2.5-flash",
+                contents=gemini_messages + [
+                    {"role": "model", "parts": [{"function_call": function_call}]},
+                    tool_response_message
+                ],
+                config=GenerateContentConfig(
+                    system_instruction=SYSTEM_INSTRUCTIONS,
+                    temperature=0.7,
+                    tools=[check_flight_status_tool],
+                    thinking_config=ThinkingConfig(include_thoughts=True),
+                ),
+            )
 
-                    # Yield text content
-                    if hasattr(part, 'text') and part.text:
-                        token = part.text
-                        response_tokens.append(token)
-                        yield token
+            final_tokens = []
+            async for chunk in final_stream:
+                if chunk.candidates and chunk.candidates[0].content.parts:
+                    for part in chunk.candidates[0].content.parts:
+                        if hasattr(part, 'thought') and part.thought:
+                            logger.info("Model thinking (final response)", conversation_id=conv_id, thought=part.thought)
 
-        # Handle tool calls after streaming completes
-        if function_call:
-            # Execute the tool
-            if function_call.name == "check_flight_status":
-                flight_number = function_call.args.get("flight_number")
-                tool_result = check_flight_status(flight_number)
+                        if hasattr(part, 'text') and part.text and not getattr(part, 'thought', False):
+                            token = part.text
+                            final_tokens.append(token)
+                            yield token
 
-                # Add the function call to conversation history
-                conversation_history[conv_id].append({
-                    "role": "model",
-                    "content": f"[Function Call: {function_call.name}]"
-                })
+            # Add the final response to history
+            full_final_response = "".join(final_tokens)
+            conversation_history[conv_id].append({
+                "role": "model",
+                "content": full_final_response
+            })
+    else:
+        # No tool call - add regular response to history
+        full_response = "".join(response_tokens)
+        conversation_history[conv_id].append({"role": "model", "content": full_response})
+```
 
-                # Create tool response message
-                tool_response_message = {
-                    "role": "user",
-                    "parts": [{
-                        "function_response": {
-                            "name": function_call.name,
-                            "response": tool_result
-                        }
-                    }]
-                }
+**Step 4: Update error handling for streaming**
 
-                # Stream final response with tool result
-                final_stream = client.models.generate_content_stream(
-                    model="gemini-2.5-flash",
-                    contents=gemini_messages + [
-                        {"role": "model", "parts": [{"function_call": function_call}]},
-                        tool_response_message
-                    ],
-                    config=GenerateContentConfig(
-                        system_instruction=SYSTEM_INSTRUCTIONS,
-                        temperature=0.7,
-                        tools=[check_flight_status_tool],
-                        thinking_config=ThinkingConfig(include_thoughts=True),
-                    ),
-                )
+Replace the error handling at the end of `handle_message_ready` to use streaming:
 
-                final_tokens = []
-                async for chunk in final_stream:
-                    if chunk.candidates and chunk.candidates[0].content.parts:
-                        for part in chunk.candidates[0].content.parts:
-                            if hasattr(part, 'thought') and part.thought:
-                                logger.info("Model thinking (final response)", conversation_id=conv_id, thought=part.thought)
-
-                            if hasattr(part, 'text') and part.text:
-                                token = part.text
-                                final_tokens.append(token)
-                                yield token
-
-                # Add the final response to history
-                full_final_response = "".join(final_tokens)
-                conversation_history[conv_id].append({
-                    "role": "model",
-                    "content": full_final_response
-                })
-        else:
-            # No tool call - add regular response to history
-            full_response = "".join(response_tokens)
-            conversation_history[conv_id].append({"role": "model", "content": full_response})
-
-    await voice_channel.send_response(conv_id, stream_tokens())
-
-except Exception as e:
-    logger.error("Error processing message", conversation_id=conv_id, error=str(e))
-    # Send error message through the channel
-    async def error_stream() -> AsyncGenerator[str, None]:
-        yield "Sorry, I encountered an error processing your message."
-    await voice_channel.send_response(conv_id, error_stream())
+```python
+    except Exception as e:
+        logger.error("Error processing message", conversation_id=conv_id, error=str(e))
+        # Send error message through the channel
+        async def error_stream() -> AsyncGenerator[str, None]:
+            yield "Sorry, I encountered an error processing your message."
+        await voice_channel.send_response(conv_id, error_stream())
 ```
 
 **What changed from Lab 2?**
-- Changed return type from `-> str` to `-> None`
-- Added `stream_tokens()` async generator function that yields tokens as they arrive
-- Used `generate_content_stream` instead of `generate_content` for streaming
-- Added `tools=[check_flight_status_tool]` and `thinking_config=ThinkingConfig(include_thoughts=True)`
-- Added logic to detect function calls in stream chunks
-- When a function call is detected, we execute the tool and create a **second stream** with the tool result
-- Called `await voice_channel.send_response(conv_id, stream_tokens())` to send the streaming response
+- Added `tools=[check_flight_status_tool]` and `thinking_config=ThinkingConfig(include_thoughts=True)` to the streaming config
+- Added logic to detect function calls in the stream chunks
+- When a function call is detected, we execute the tool and then create a **second stream** with the tool result
+- Both the initial response and tool-result response are streamed for maximum performance
 
-**What is ThinkingConfig?** `ThinkingConfig(include_thoughts=True)` allows you to see Gemini's reasoning process before it generates a response. The thinking appears in the stream chunks and is logged to the console, which is especially useful when debugging tool calling behavior.
+**What is ThinkingConfig?** `ThinkingConfig(include_thoughts=True)` allows you to see Gemini's reasoning process before it generates a response. This is especially useful when debugging tool calling behavior or understanding how the model makes decisions. The thinking appears in the stream chunks and is logged to the console.
 
-**Step 4: Test streaming tool calls with thinking**
+**Step 5: Test streaming tool calls with thinking**
 
 Run the server:
 ```bash
@@ -450,14 +454,14 @@ Call your Twilio number and try asking about flight status:
 
 The agent will now:
 1. **Think** about your request (visible in the console logs via `ThinkingConfig`)
-2. **Stream** any initial response text immediately
+2. **Stream** any initial response text
 3. **Detect** when it needs to use the `check_flight_status` tool
 4. **Execute** the tool to look up flight information
 5. **Stream** the final response with status details
 
-**Performance benefits**: By streaming both before and after the tool call, you maintain the low latency benefits from Lab 2:
-- Initial acknowledgment streams immediately (~0.5-0.7s)
-- Tool execution happens while the user hears the response
+**Performance benefits**: By streaming both before and after the tool call, you maintain the low latency benefits:
+- Initial acknowledgment can stream immediately (~0.5-0.7s)
+- Tool execution happens in parallel with the user hearing the response
 - Final results stream as soon as available
 
 **Viewing thinking**: Check your console output to see log messages like:
@@ -466,6 +470,7 @@ Model thinking | conversation_id=... | thought="The user is asking about a speci
 ```
 
 These logs show you exactly how Gemini is reasoning about when to call tools and how to respond to the user. This is incredibly useful for debugging and understanding your agent's behavior!
+
 
 ## Lab 4 Add Memory
 
