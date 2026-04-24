@@ -68,6 +68,7 @@ TWILIO_VOICE_PUBLIC_DOMAIN=your-domain.ngrok.app
 Then remove `TWILIO_CONVERSATIONS_SERVICE_SID` and `OPENAI_API_KEY` and add `GOOGLE_GENAI_API_KEY`. Add your Gemini API Key.
 
 **Step 5: Add the scaffolding for TAC**
+Paste the following in getting_started/examples/gemini/vertex_api.py:
 ```python
 import os
 from typing import Any
@@ -132,6 +133,7 @@ Run the server with:
 ```bash
 uv run python vertex_api.py
 ```
+Log in to the Twilio Console. Locate your Twilio number and update the incoming Voice Webhook to the value you set for TWILIO_VOICE_PUBLIC_DOMAIN + "/twiml". Ensure the domain is running on port 8000. 
 
 Now call your Twilio number, you should hear the default greeting of "How can I help you?" and then you can say anything you'd like and the bot should always respond with "Hello World".
 
