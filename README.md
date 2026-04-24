@@ -75,7 +75,7 @@ from typing import Any
 
 from dotenv import load_dotenv
 from google import genai
-from google.genai.types import GenerateContentConfig, ThinkingConfig, Tool, FunctionDeclaration
+from google.genai.types import GenerateContentConfig, Tool, FunctionDeclaration
 
 from tac import TAC, TACConfig
 from tac.channels.sms import SMSChannel, SMSChannelConfig
@@ -136,7 +136,6 @@ uv run python vertex_api.py
 Now call your Twilio number, you should hear the default greeting of "How can I help you?" and then you can say anything you'd like and the bot should always respond with "Hello World".
 
 
-
 ## Lab 2 Integrate Gemini with Streaming
 
 **Step 1: Add AsyncGenerator import**
@@ -152,13 +151,13 @@ from google.genai.types import GenerateContentConfig, Tool, FunctionDeclaration
 ```
 
 **Step 2: Initialize the Gemini Client**
-Add this line of code to the beginning of the file on line 19
+Add this line of code to the beginning of the file on line 20
 ```python
 client = genai.Client(api_key=os.environ.get("GOOGLE_GENAI_API_KEY"))
 ```
 
 **Step 3: Add the prompt**
-Add a system prompt (this is an example, you can add your own) to line 37
+Add a system prompt (this is an example, you can add your own) to line 38
 ```python
 SYSTEM_INSTRUCTIONS = """Background and Goal: You are an AI Phone Agent for "Owl Air"
 Your primary goal is to assist customers by answering their questions and providing relevant information based on their needs.
@@ -219,33 +218,27 @@ async def handle_message_ready(
             response_tokens = []
 
             # Stream from Gemini
-            response = await client.aio.models.generate_content(
+            async for chunk in await client.aio.models.generate_content_stream(
                 model="gemini-2.5-flash",
                 contents=gemini_messages,
                 config=GenerateContentConfig(
                     system_instruction=SYSTEM_INSTRUCTIONS,
                     temperature=0.7,
                 ),
-                stream=True,
-            )
-
-            async for chunk in response:
+            ):
                 if chunk.text:
                     token = chunk.text
                     response_tokens.append(token)
                     yield token
 
             full_response = "".join(response_tokens)
-            conversation_history[conv_id].append({"role": "model", "content": full_response})
+            conversation_history[conv_id].append({"role": "assistant", "content": full_response})
 
         await voice_channel.send_response(conv_id, stream_tokens())
 
     except Exception as e:
         logger.error("Error processing message", conversation_id=conv_id, error=str(e))
-        # Send error message through streaming
-        async def error_stream() -> AsyncGenerator[str, None]:
-            yield "Sorry, I encountered an error processing your message."
-        await voice_channel.send_response(conv_id, error_stream())
+        await voice_channel.send_response(conv_id, "Sorry, I encountered an error processing your message.")
 ```
 
 **Why Streaming?**
@@ -254,6 +247,7 @@ Streaming reduces latency by ~40-50%:
 - **Without streaming**: Caller waits ~1.0-1.5s for the full response
 
 Now you should be able to call your Twilio number and speak back and forth with your agent with improved response times!
+
 
 ## Lab 3 Streaming Tool Calls with Thinking
 
