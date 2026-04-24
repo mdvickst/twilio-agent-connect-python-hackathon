@@ -65,7 +65,7 @@ TWILIO_CONVERSATION_CONFIGURATION_ID=conv_configuration_xxxxxxxxxxxxxxxxxxxxxxxx
 TWILIO_VOICE_PUBLIC_DOMAIN=your-domain.ngrok.app
 ```
 
-Then remove `TWILIO_CONVERSATIONS_SERVICE_SID` and `OPENAI_API_KEY` and add `GOOGLE_GENAI_АРІ_KEY`. Add your Gemini API Key.
+Then remove `TWILIO_CONVERSATIONS_SERVICE_SID` and `OPENAI_API_KEY` and add `GOOGLE_GENAI_API_KEY`. Add your Gemini API Key.
 
 **Step 5: Add the scaffolding for TAC**
 ```python
@@ -151,13 +151,13 @@ from google.genai.types import GenerateContentConfig, Tool, FunctionDeclaration
 ```
 
 **Step 2: Initialize the Gemini Client**
-Add this line of code to the beginning of the file on line 19
+Add this line of code to the beginning of the file on line 20
 ```python
-client = genai.Client(api_key=os.environ.get("GOOGLE_GENAI_АРІ_KEY"))
+client = genai.Client(api_key=os.environ.get("GOOGLE_GENAI_API_KEY"))
 ```
 
 **Step 3: Add the prompt**
-Add a system prompt (this is an example, you can add your own) to line 37
+Add a system prompt (this is an example, you can add your own) to line 38
 ```python
 SYSTEM_INSTRUCTIONS = """Background and Goal: You are an AI Phone Agent for "Owl Air"
 Your primary goal is to assist customers by answering their questions and providing relevant information based on their needs.
