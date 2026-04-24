@@ -65,7 +65,7 @@ TWILIO_CONVERSATION_CONFIGURATION_ID=conv_configuration_xxxxxxxxxxxxxxxxxxxxxxxx
 TWILIO_VOICE_PUBLIC_DOMAIN=your-domain.ngrok.app
 ```
 
-Then remove `TWILIO_CONVERSATIONS_SERVICE_SID` and `OPENAI_API_KEY` and add `GOOGLE_GENAI_АРІ_KEY`. Add your Gemini API Key.
+Then remove `TWILIO_CONVERSATIONS_SERVICE_SID` and `OPENAI_API_KEY` and add `GOOGLE_GENAI_API_KEY`. Add your Gemini API Key.
 
 **Step 5: Add the scaffolding for TAC**
 ```python
@@ -154,7 +154,7 @@ from google.genai.types import GenerateContentConfig, Tool, FunctionDeclaration
 **Step 2: Initialize the Gemini Client**
 Add this line of code to the beginning of the file on line 19
 ```python
-client = genai.Client(api_key=os.environ.get("GOOGLE_GENAI_АРІ_KEY"))
+client = genai.Client(api_key=os.environ.get("GOOGLE_GENAI_API_KEY"))
 ```
 
 **Step 3: Add the prompt**
@@ -333,8 +333,8 @@ async def stream_tokens() -> AsyncGenerator[str, None]:
     """Stream tokens from Gemini API with tool call support."""
     response_tokens = []
 
-    # Stream from Gemini with tools and thinking enabled
-    response = await client.aio.models.generate_content(
+    # Stream from Gemini
+    stream = await client.aio.models.generate_content_stream(
         model="gemini-2.5-flash",
         contents=gemini_messages,
         config=GenerateContentConfig(
@@ -343,11 +343,10 @@ async def stream_tokens() -> AsyncGenerator[str, None]:
             tools=[check_flight_status_tool],
             thinking_config=ThinkingConfig(include_thoughts=True),
         ),
-        stream=True,
     )
 
     function_call = None
-    async for chunk in response:
+    async for chunk in stream:
         # Log thinking process if available
         if chunk.candidates and chunk.candidates[0].content.parts:
             for part in chunk.candidates[0].content.parts:
@@ -358,8 +357,8 @@ async def stream_tokens() -> AsyncGenerator[str, None]:
                 if hasattr(part, 'function_call') and part.function_call:
                     function_call = part.function_call
 
-                # Yield text content
-                if hasattr(part, 'text') and part.text:
+                # Yield text content (skip thought/thinking parts)
+                if hasattr(part, 'text') and part.text and not getattr(part, 'thought', False):
                     token = part.text
                     response_tokens.append(token)
                     yield token
@@ -389,7 +388,7 @@ async def stream_tokens() -> AsyncGenerator[str, None]:
             }
 
             # Stream final response with tool result
-            final_stream = await client.aio.models.generate_content(
+            final_stream = await client.aio.models.generate_content_stream(
                 model="gemini-2.5-flash",
                 contents=gemini_messages + [
                     {"role": "model", "parts": [{"function_call": function_call}]},
@@ -401,7 +400,6 @@ async def stream_tokens() -> AsyncGenerator[str, None]:
                     tools=[check_flight_status_tool],
                     thinking_config=ThinkingConfig(include_thoughts=True),
                 ),
-                stream=True,
             )
 
             final_tokens = []
@@ -411,7 +409,7 @@ async def stream_tokens() -> AsyncGenerator[str, None]:
                         if hasattr(part, 'thought') and part.thought:
                             logger.info("Model thinking (final response)", conversation_id=conv_id, thought=part.thought)
 
-                        if hasattr(part, 'text') and part.text:
+                        if hasattr(part, 'text') and part.text and not getattr(part, 'thought', False):
                             token = part.text
                             final_tokens.append(token)
                             yield token

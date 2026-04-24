@@ -17,7 +17,7 @@ from tac.server import TACFastAPIServer
 
 load_dotenv()
 
-client = genai.Client(api_key=os.environ.get("GOOGLE_GENAI_АРІ_KEY"))
+client = genai.Client(api_key=os.environ.get("GOOGLE_GENAI_API_KEY"))
 
 logger = get_logger(__name__)
 
@@ -143,7 +143,7 @@ async def handle_message_ready(
             response_tokens = []
 
             # Stream from Gemini
-            stream = client.models.generate_content_stream(
+            stream = await client.aio.models.generate_content_stream(
                 model="gemini-2.5-flash",
                 contents=gemini_messages,
                 config=GenerateContentConfig(
@@ -166,8 +166,8 @@ async def handle_message_ready(
                         if hasattr(part, 'function_call') and part.function_call:
                             function_call = part.function_call
 
-                        # Yield text content
-                        if hasattr(part, 'text') and part.text:
+                        # Yield text content (skip thought/thinking parts)
+                        if hasattr(part, 'text') and part.text and not getattr(part, 'thought', False):
                             token = part.text
                             response_tokens.append(token)
                             yield token
@@ -197,7 +197,7 @@ async def handle_message_ready(
                     }
 
                     # Stream final response with tool result
-                    final_stream = client.models.generate_content_stream(
+                    final_stream = await client.aio.models.generate_content_stream(
                         model="gemini-2.5-flash",
                         contents=gemini_messages + [
                             {"role": "model", "parts": [{"function_call": function_call}]},
@@ -218,7 +218,7 @@ async def handle_message_ready(
                                 if hasattr(part, 'thought') and part.thought:
                                     logger.info("Model thinking (final response)", conversation_id=conv_id, thought=part.thought)
 
-                                if hasattr(part, 'text') and part.text:
+                                if hasattr(part, 'text') and part.text and not getattr(part, 'thought', False):
                                     token = part.text
                                     final_tokens.append(token)
                                     yield token
