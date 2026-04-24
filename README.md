@@ -533,64 +533,64 @@ Update both streaming API calls inside the `stream_tokens()` function to use `sy
 
 Find the first streaming call:
 ```python
-stream = client.models.generate_content_stream(
-    model="gemini-2.5-flash",
-    contents=gemini_messages,
-    config=GenerateContentConfig(
-        system_instruction=SYSTEM_INSTRUCTIONS,
-        temperature=0.7,
-        tools=[check_flight_status_tool],
-        thinking_config=ThinkingConfig(include_thoughts=True),
-    ),
-)
+            stream = await client.aio.models.generate_content_stream(
+                model="gemini-2.5-flash",
+                contents=gemini_messages,
+                config=GenerateContentConfig(
+                    system_instruction=SYSTEM_INSTRUCTIONS,
+                    temperature=0.7,
+                    tools=[check_flight_status_tool],
+                    thinking_config=ThinkingConfig(include_thoughts=True),
+                ),
+            )
 ```
 
 Change to:
 ```python
-stream = client.models.generate_content_stream(
-    model="gemini-2.5-flash",
-    contents=gemini_messages,
-    config=GenerateContentConfig(
-        system_instruction=system_instructions,
-        temperature=0.7,
-        tools=[check_flight_status_tool],
-        thinking_config=ThinkingConfig(include_thoughts=True),
-    ),
-)
+            stream = await client.aio.models.generate_content_stream(
+                model="gemini-2.5-flash",
+                contents=gemini_messages,
+                config=GenerateContentConfig(
+                    system_instruction=system_instructions,
+                    temperature=0.7,
+                    tools=[check_flight_status_tool],
+                    thinking_config=ThinkingConfig(include_thoughts=True),
+                ),
+            )
 ```
 
 And find the second streaming call in the tool handling section:
 ```python
-final_stream = client.models.generate_content_stream(
-    model="gemini-2.5-flash",
-    contents=gemini_messages + [
-        {"role": "model", "parts": [{"function_call": function_call}]},
-        tool_response_message
-    ],
-    config=GenerateContentConfig(
-        system_instruction=SYSTEM_INSTRUCTIONS,
-        temperature=0.7,
-        tools=[check_flight_status_tool],
-        thinking_config=ThinkingConfig(include_thoughts=True),
-    ),
-)
+                    final_stream = await client.aio.models.generate_content_stream(
+                        model="gemini-2.5-flash",
+                        contents=gemini_messages + [
+                            {"role": "model", "parts": [{"function_call": function_call}]},
+                            tool_response_message
+                        ],
+                        config=GenerateContentConfig(
+                            system_instruction=SYSTEM_INSTRUCTIONS,
+                            temperature=0.7,
+                            tools=[check_flight_status_tool],
+                            thinking_config=ThinkingConfig(include_thoughts=True),
+                        ),
+                    )
 ```
 
 Change to:
 ```python
-final_stream = client.models.generate_content_stream(
-    model="gemini-2.5-flash",
-    contents=gemini_messages + [
-        {"role": "model", "parts": [{"function_call": function_call}]},
-        tool_response_message
-    ],
-    config=GenerateContentConfig(
-        system_instruction=system_instructions,
-        temperature=0.7,
-        tools=[check_flight_status_tool],
-        thinking_config=ThinkingConfig(include_thoughts=True),
-    ),
-)
+                    final_stream = await client.aio.models.generate_content_stream(
+                        model="gemini-2.5-flash",
+                        contents=gemini_messages + [
+                            {"role": "model", "parts": [{"function_call": function_call}]},
+                            tool_response_message
+                        ],
+                        config=GenerateContentConfig(
+                            system_instruction=system_instructions,
+                            temperature=0.7,
+                            tools=[check_flight_status_tool],
+                            thinking_config=ThinkingConfig(include_thoughts=True),
+                        ),
+                    )
 ```
 
 **Step 4: Test memory functionality with streaming**
