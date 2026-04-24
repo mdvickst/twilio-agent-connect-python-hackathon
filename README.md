@@ -218,17 +218,14 @@ async def handle_message_ready(
             response_tokens = []
 
             # Stream from Gemini
-            response = await client.aio.models.generate_content(
+            async for chunk in await client.aio.models.generate_content_stream(
                 model="gemini-2.5-flash",
                 contents=gemini_messages,
                 config=GenerateContentConfig(
                     system_instruction=SYSTEM_INSTRUCTIONS,
                     temperature=0.7,
                 ),
-                stream=True,
-            )
-
-            async for chunk in response:
+            ):
                 if chunk.text:
                     token = chunk.text
                     response_tokens.append(token)
