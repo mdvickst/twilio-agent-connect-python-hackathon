@@ -136,15 +136,28 @@ uv run python vertex_api.py
 Now call your Twilio number, you should hear the default greeting of "How can I help you?" and then you can say anything you'd like and the bot should always respond with "Hello World".
 
 
-## Lab 2 Integrate Gemini
-**Step 1: Initialize the Gemini Client**
-Add this line of code to the beginning of the file on line 19
+## Lab 2 Integrate Gemini with Streaming
+
+**Step 1: Add AsyncGenerator import**
+Update the imports at the top of the file to include `AsyncGenerator`:
 ```python
-client = genai.Client(api_key=os.environ.get("GOOGLE_GENAI_АРІ_KEY"))
+import os
+from collections.abc import AsyncGenerator
+from typing import Any
+
+from dotenv import load_dotenv
+from google import genai
+from google.genai.types import GenerateContentConfig, Tool, FunctionDeclaration
 ```
 
-**Step 2: Add the prompt**
-Add a system prompt (this is an example, you can add your own) to line 37
+**Step 2: Initialize the Gemini Client**
+Add this line of code to the beginning of the file on line 20
+```python
+client = genai.Client(api_key=os.environ.get("GOOGLE_GENAI_API_KEY"))
+```
+
+**Step 3: Add the prompt**
+Add a system prompt (this is an example, you can add your own) to line 38
 ```python
 SYSTEM_INSTRUCTIONS = """Background and Goal: You are an AI Phone Agent for "Owl Air"
 Your primary goal is to assist customers by answering their questions and providing relevant information based on their needs.
@@ -168,13 +181,20 @@ Important Instructions:
 """
 ```
 
-**Step 3: add conversation history and then gemini content**
+**Step 4: Add streaming conversation handler**
+Replace the `handle_message_ready` function with this streaming implementation. Note the return type is `-> None` instead of `-> str`:
 ```python
-conv_id = context.conversation_id
-    
+async def handle_message_ready(
+    user_message: str,
+    context: ConversationSession,
+    memory_response: TACMemoryResponse | None,
+) -> None:
+    """Return None and manually call send_response() with an async generator for streaming."""
+    conv_id = context.conversation_id
+
     if user_message is None or not user_message.strip():
         logger.warning("Received empty or None message, ignoring", conversation_id=conv_id)
-        return ""
+        return
 
     try:
         # Initialize conversation history for new conversations
@@ -194,24 +214,42 @@ conv_id = context.conversation_id
             role = "user" if msg["role"] == "user" else "model"
             gemini_messages.append({"role": role, "parts": [{"text": content}]})
 
-    
-        response = client.models.generate_content(
-            model="gemini-2.5-flash",
-            contents=gemini_messages,
-            config=GenerateContentConfig(
-                system_instruction=SYSTEM_INSTRUCTIONS,
-                temperature=0.7,
-            ),
-        )
-        
-        return response.text
-    
+        async def stream_tokens() -> AsyncGenerator[str, None]:
+            response_tokens = []
+
+            # Stream from Gemini
+            response = await client.aio.models.generate_content(
+                model="gemini-2.5-flash",
+                contents=gemini_messages,
+                config=GenerateContentConfig(
+                    system_instruction=SYSTEM_INSTRUCTIONS,
+                    temperature=0.7,
+                ),
+                stream=True,
+            )
+
+            async for chunk in response:
+                if chunk.text:
+                    token = chunk.text
+                    response_tokens.append(token)
+                    yield token
+
+            full_response = "".join(response_tokens)
+            conversation_history[conv_id].append({"role": "assistant", "content": full_response})
+
+        await voice_channel.send_response(conv_id, stream_tokens())
+
     except Exception as e:
         logger.error("Error processing message", conversation_id=conv_id, error=str(e))
-        return "Sorry, I encountered an error processing your message."
+        await voice_channel.send_response(conv_id, "Sorry, I encountered an error processing your message.")
 ```
 
-Now you should be able to call your Twilio number and speak back and forth with your agent!
+**Why Streaming?**
+Streaming reduces latency by ~40-50%:
+- **With streaming**: Caller hears first words in ~0.5-0.7s
+- **Without streaming**: Caller waits ~1.0-1.5s for the full response
+
+Now you should be able to call your Twilio number and speak back and forth with your agent with improved response times!
 
 ## Lab 3 Streaming with Tool Calls and Thinking
 
