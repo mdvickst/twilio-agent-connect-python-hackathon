@@ -156,7 +156,7 @@ async def handle_message_ready(
             response_tokens = []
 
             # Stream from Gemini with tools and thinking enabled
-            stream = client.models.generate_content_stream(
+            stream = client.aio.models.generate_content_stream(
                 model="gemini-2.5-flash",
                 contents=gemini_messages,
                 config=GenerateContentConfig(
@@ -210,7 +210,7 @@ async def handle_message_ready(
                     }
 
                     # Stream final response with tool result
-                    final_stream = client.models.generate_content_stream(
+                    final_stream = client.aio.models.generate_content_stream(
                         model="gemini-2.5-flash",
                         contents=gemini_messages + [
                             {"role": "model", "parts": [{"function_call": function_call}]},
