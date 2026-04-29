@@ -18,7 +18,7 @@ from tac.server import TACFastAPIServer
 
 load_dotenv()
 
-client = genai.Client(api_key=os.environ.get("GOOGLE_GENAI_АРІ_KEY"))
+client = genai.Client(api_key=os.environ.get("GOOGLE_GENAI_API_KEY"))
 
 logger = get_logger(__name__)
 
