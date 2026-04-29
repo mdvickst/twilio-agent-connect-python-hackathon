@@ -174,6 +174,7 @@ async def handle_message_ready(
                     for part in chunk.candidates[0].content.parts:
                         if hasattr(part, 'thought') and part.thought:
                             logger.info("Model thinking", conversation_id=conv_id, thought=part.thought)
+                            continue
 
                         # Check for function calls
                         if hasattr(part, 'function_call') and part.function_call:
@@ -230,6 +231,7 @@ async def handle_message_ready(
                             for part in chunk.candidates[0].content.parts:
                                 if hasattr(part, 'thought') and part.thought:
                                     logger.info("Model thinking (final response)", conversation_id=conv_id, thought=part.thought)
+                                    continue
 
                                 if hasattr(part, 'text') and part.text:
                                     token = part.text
