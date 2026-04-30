@@ -139,7 +139,7 @@ async def handle_message_ready(
             gemini_messages.append({"role": role, "parts": [{"text": content}]})
 
         async def stream_tokens() -> AsyncGenerator[str, None]:
-            """Stream tokens from Gemini API."""
+            """Stream tokens from Gemini API with tool call support."""
             response_tokens = []
 
             # Stream from Gemini
@@ -150,7 +150,6 @@ async def handle_message_ready(
                     system_instruction=SYSTEM_INSTRUCTIONS,
                     temperature=0.7,
                     tools=[check_flight_status_tool],
-                    thinking_config=ThinkingConfig(include_thoughts=True),
                 ),
             )
 
@@ -159,9 +158,6 @@ async def handle_message_ready(
                 # Log thinking process if available
                 if chunk.candidates and chunk.candidates[0].content.parts:
                     for part in chunk.candidates[0].content.parts:
-                        if hasattr(part, 'thought') and part.thought:
-                            logger.info("Model thinking", conversation_id=conv_id, thought=part.thought)
-
                         # Check for function calls
                         if hasattr(part, 'function_call') and part.function_call:
                             function_call = part.function_call
@@ -207,7 +203,6 @@ async def handle_message_ready(
                             system_instruction=SYSTEM_INSTRUCTIONS,
                             temperature=0.7,
                             tools=[check_flight_status_tool],
-                            thinking_config=ThinkingConfig(include_thoughts=True),
                         ),
                     )
 
@@ -215,9 +210,6 @@ async def handle_message_ready(
                     async for chunk in final_stream:
                         if chunk.candidates and chunk.candidates[0].content.parts:
                             for part in chunk.candidates[0].content.parts:
-                                if hasattr(part, 'thought') and part.thought:
-                                    logger.info("Model thinking (final response)", conversation_id=conv_id, thought=part.thought)
-
                                 if hasattr(part, 'text') and part.text and not getattr(part, 'thought', False):
                                     token = part.text
                                     final_tokens.append(token)
