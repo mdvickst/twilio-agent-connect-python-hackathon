@@ -132,7 +132,7 @@ async def handle_message_ready(
             memory_response=memory_response,
             context=context,
         )
-
+        
         # Build system instructions with memory context
         system_instructions = SYSTEM_INSTRUCTIONS
         if memory_context:
@@ -155,7 +155,7 @@ async def handle_message_ready(
             """Stream tokens from Gemini API with tool call support."""
             response_tokens = []
 
-            # Stream from Gemini with tools and thinking enabled
+            # Stream from Gemini
             stream = await client.aio.models.generate_content_stream(
                 model="gemini-2.5-flash",
                 contents=gemini_messages,
@@ -163,7 +163,6 @@ async def handle_message_ready(
                     system_instruction=system_instructions,
                     temperature=0.7,
                     tools=[check_flight_status_tool],
-                    thinking_config=ThinkingConfig(include_thoughts=True),
                 ),
             )
 
@@ -172,16 +171,12 @@ async def handle_message_ready(
                 # Log thinking process if available
                 if chunk.candidates and chunk.candidates[0].content.parts:
                     for part in chunk.candidates[0].content.parts:
-                        if hasattr(part, 'thought') and part.thought:
-                            logger.info("Model thinking", conversation_id=conv_id, thought=part.thought)
-                            continue
-
                         # Check for function calls
                         if hasattr(part, 'function_call') and part.function_call:
                             function_call = part.function_call
 
-                        # Yield text content
-                        if hasattr(part, 'text') and part.text:
+                        # Yield text content (skip thought/thinking parts)
+                        if hasattr(part, 'text') and part.text and not getattr(part, 'thought', False):
                             token = part.text
                             response_tokens.append(token)
                             yield token
@@ -221,7 +216,6 @@ async def handle_message_ready(
                             system_instruction=system_instructions,
                             temperature=0.7,
                             tools=[check_flight_status_tool],
-                            thinking_config=ThinkingConfig(include_thoughts=True),
                         ),
                     )
 
@@ -229,11 +223,7 @@ async def handle_message_ready(
                     async for chunk in final_stream:
                         if chunk.candidates and chunk.candidates[0].content.parts:
                             for part in chunk.candidates[0].content.parts:
-                                if hasattr(part, 'thought') and part.thought:
-                                    logger.info("Model thinking (final response)", conversation_id=conv_id, thought=part.thought)
-                                    continue
-
-                                if hasattr(part, 'text') and part.text:
+                                if hasattr(part, 'text') and part.text and not getattr(part, 'thought', False):
                                     token = part.text
                                     final_tokens.append(token)
                                     yield token
