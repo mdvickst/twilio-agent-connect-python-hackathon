@@ -5,7 +5,7 @@ from typing import Any
 
 from dotenv import load_dotenv
 from google import genai
-from google.genai.types import GenerateContentConfig, ThinkingConfig, Tool, FunctionDeclaration
+from google.genai.types import GenerateContentConfig, Tool, FunctionDeclaration
 
 from tac import TAC, TACConfig
 from tac.adapters.prompt_builder import MemoryPromptBuilder
