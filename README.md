@@ -447,6 +447,7 @@ The agent will now:
 - Tool execution happens in parallel with the user hearing the response
 - Final results stream as soon as available
 
+
 ## Lab 4 Add Memory
 
 In this lab, you'll add memory capabilities to your streaming agent so it can remember information about users from previous conversations while maintaining the low-latency streaming benefits.
@@ -483,23 +484,23 @@ And add the memory context building before adding the user message:
 
 ```python
 # Initialize conversation history for new conversations
-if conv_id not in conversation_history:
-    conversation_history[conv_id] = []
+        if conv_id not in conversation_history:
+            conversation_history[conv_id] = []
 
-# Use TAC's MemoryPromptBuilder to format memory and profile data
-# This provides context about the user from previous conversations
-memory_context = MemoryPromptBuilder.build(
-    memory_response=memory_response,
-    context=context,
-)
+        # Use TAC's MemoryPromptBuilder to format memory and profile data
+        # This provides context about the user from previous conversations
+        memory_context = MemoryPromptBuilder.build(
+            memory_response=memory_response,
+            context=context,
+        )
 
-# Build system instructions with memory context
-system_instructions = SYSTEM_INSTRUCTIONS
-if memory_context:
-    system_instructions = f"{SYSTEM_INSTRUCTIONS}\n\n{memory_context}"
+        # Build system instructions with memory context
+        system_instructions = SYSTEM_INSTRUCTIONS
+        if memory_context:
+            system_instructions = f"{SYSTEM_INSTRUCTIONS}\n\n{memory_context}"
 
-# Add user message to conversation history
-conversation_history[conv_id].append({"role": "user", "content": user_message})
+        # Add user message to conversation history
+        conversation_history[conv_id].append({"role": "user", "content": user_message})
 ```
 
 **Step 3: Use the dynamic system instructions in the streaming calls**
